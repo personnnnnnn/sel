@@ -1,3 +1,30 @@
+/*
+ * This is free and unencumbered software released into the public domain.
+ * 
+ * Anyone is free to copy, modify, publish, use, compile, sell, or
+ * distribute this software, either in source code form or as a compiled
+ * binary, for any purpose, commercial or non-commercial, and by any
+ * means.
+ * 
+ * In jurisdictions that recognize copyright laws, the author or authors
+ * of this software dedicate any and all copyright interest in the
+ * software to the public domain. We make this dedication for the benefit
+ * of the public at large and to the detriment of our heirs and
+ * successors. We intend this dedication to be an overt act of
+ * relinquishment in perpetuity of all present and future rights to this
+ * software under copyright law.
+ * 
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+ * EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+ * MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+ * IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+ * OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ * ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+ * OTHER DEALINGS IN THE SOFTWARE.
+ * 
+ * For more information, please refer to <https://unlicense.org/>
+ */
+
 #include <math.h>
 #include <string.h>
 #define NOB_IMPLEMENTATION
@@ -485,6 +512,7 @@ typedef struct {
     int name_id;
     Object *value;
     Position source;
+    bool constant;
 } Variable;
 
 typedef struct {
@@ -545,6 +573,11 @@ void M(set)(Self *self, int name_id, Object *value, Position call_site) {
     if (var == NULL) {
         M(def)(self, (Variable) { .name_id = name_id, .value = value, .source = call_site });
         return;
+    }
+    if (var->constant) {
+        nob_log(ERROR, PosFmt": tried to assign to a constant previously defined at "PosFmt": '%.*s' ",
+            PosArg(call_site), PosArg(var->source), SV_Arg(Symbol_get_string(name_id)));
+        exit(1);
     }
     var->value = value;
 }
@@ -1141,6 +1174,50 @@ void f_set(Position call_site, Trace *trace) {
     Context_set(trace->context, symbol->id, pop(call_site), call_site);
 }
 
+void f_def(Position call_site, Trace *trace) {
+    Object *v = pop(call_site);
+    Object *a = pop(call_site);
+    unless_instance(Symbol, symbol, a) {
+        nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    Context_def(trace->context, (Variable) {
+        .constant = true,
+        .name_id = symbol->id,
+        .source = call_site,
+        .value = v,
+    });
+}
+
+void f_let(Position call_site, Trace *trace) {
+    Object *v = pop(call_site);
+    Object *a = pop(call_site);
+    unless_instance(Symbol, symbol, a) {
+        nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    Context_def(trace->context, (Variable) {
+        .constant = false,
+        .name_id = symbol->id,
+        .source = call_site,
+        .value = v,
+    });
+}
+
+void f_get(Position call_site, Trace *trace) {
+    Object *a = pop(call_site);
+    unless_instance(Symbol, symbol, a) {
+        nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    Variable *var = Context_var(trace->context, symbol->id);
+    if (var == NULL) {
+        nob_log(ERROR, PosFmt": undeclared variable: '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    push(var->value);
+}
+
 void f_curr_trace(Position call_site, Trace *trace) {
     push(&trace->obj);
 }
@@ -1170,6 +1247,25 @@ void f_context_parent(Position call_site, Trace *call_trace) {
         exit(1);
     }
     push(ctx->parent ? &ctx->parent->obj : &Nil_new()->obj);
+}
+
+void f_set_context_parent(Position call_site, Trace *call_trace) {
+    Object *a = pop(call_site);
+    unless_instance(Context, ctx, a) {
+        nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    a = pop(call_site);
+    unless_instance(Context, parent, a) {
+        if_instance(Nil, nil, a) {
+            (void) nil;
+            ctx->parent = NULL;
+            return;
+        }
+        nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    ctx->parent = parent;
 }
 
 void f_in_context(Position call_site, Trace *call_trace) {
@@ -1285,11 +1381,15 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "trace-parent", f_trace_parent);
     Context_put_function(ctx, "trace-context", f_trace_context);
     Context_put_function(ctx, "context-parent", f_context_parent);
+    Context_put_function(ctx, "set-context-parent", f_set_context_parent);
     Context_put_function(ctx, "in-context", f_in_context);
+    Context_put_function(ctx, "def", f_def);
+    Context_put_function(ctx, "let", f_let);
     
     Context_put_function(ctx, "string", f_string);
     Context_put_function(ctx, "dump", f_dump);
     Context_put_function(ctx, "set", f_set);
+    Context_put_function(ctx, "get", f_get);
     
     Context_put_function(ctx, ":?:", f_iter_i);
     Context_put_function(ctx, "::", f_iter);

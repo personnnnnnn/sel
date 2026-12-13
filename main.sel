@@ -1,13 +1,10 @@
-=swp {=b =a $b $a}
+=swp {=a =b $a $b}
 
-=def {
-    curr-trace trace-parent trace-context
-    in-context {swp set}
-}
+': def {in_context {get}}
+'=: def {in_context {set}}
 
 '! def {=x x}
+'pi 3.14 let
 
 '++ def {1 +}
 '-- def {1 -}
-
-"\a\b\e\f\v\t\n\r\t\'" dump
