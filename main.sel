@@ -1,10 +1,4 @@
-=swp {=a =b $a $b}
+'! def { =x x }
+';? def { .{} .{1 exit} ? ! }
 
-': def {in_context {get}}
-'=: def {in_context {set}}
-
-'! def {=x x}
-'pi 3.14 let
-
-'++ def {1 +}
-'-- def {1 -}
+cmd { "cc" "-o" "sel" "sel.c" "-lm" } ;?

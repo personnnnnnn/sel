@@ -1,6 +1,6 @@
 # Basic functions
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 1000
 - TAGS: language
 
