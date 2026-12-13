@@ -1,4 +1,4 @@
-./nob
-./sel
-./*.exe
-./*.old
+nob
+sel
+*.exe
+*.old
