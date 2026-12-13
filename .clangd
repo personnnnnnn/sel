@@ -1,0 +1,13 @@
+CompileFlags:
+  Add:
+    - -I.
+    - -I./deps/raylib/src
+    - -I/usr/local/include
+    - -Wall
+    - -Wextra
+    - -Werror
+    - -Wno-unused-parameter
+    - -Wno-discarded-qualifiers
+    - -Wno-incompatible-pointer-types-discards-qualifiers 
+    - -std=c11
+    

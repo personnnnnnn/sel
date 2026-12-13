@@ -1,0 +1,15 @@
+=swp { =b =a $b $a }
+
+=def {
+    curr-trace trace-parent trace-context
+    in-context { swp set }
+}
+
+'! def { =x x }
+
+'++ def {1+}
+'-- def {1-}
+
+! { "Hello, World!" dump }
+1 ++ dump
+1.5 -- dump
