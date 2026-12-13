@@ -25,7 +25,14 @@
  * For more information, please refer to <https://unlicense.org/>
  */
 
+/*
+ * This is the single c file responsible for running sel programs.
+ * Well at least in theory. Sel still depens on nob.
+ * I should work on that...
+ */
+
 #include <math.h>
+#include <stdbool.h>
 #include <string.h>
 #define NOB_IMPLEMENTATION
 #define NOB_STRIP_PREFIX
@@ -62,6 +69,7 @@ struct ObjectKind {
     void (*free)(Object *self); 
     void (*check)(Object *self, void *user, void (*check)(void *user, Object *dep));
     void (*repr)(Object *self, Formatting fmt, String_Builder *sb);
+    bool (*eq)(Object *self, Object *other);
 };
 
 #define ObjectProps struct { ObjectKind *kind; int stamp; }
@@ -73,12 +81,14 @@ struct Object { ObjectProps; };
     void M(free)(Self *self); \
     void M(check)(Self *self, void *user, void (*check)(void *user, Object *dep)); \
     void M(repr)(Self *self, Formatting fmt, String_Builder *sb); \
+    bool M(eq)(Self *self, Self *other); \
     ObjectKind M(kind) = { \
         .kind_name = SVLIT(kind_name_), \
         .__kind_name_id = 0, \
         .free = (void (*)(Object *self)) M(free), \
         .check = (void (*)(Object *self, void *user, void (*check)(void *user, Object *dep))) M(check), \
         .repr = (void (*)(Object *self, Formatting fmt, String_Builder *sb)) M(repr), \
+        .eq = (bool (*)(Object *self, Object *other)) M(eq), \
     }; \
     struct Self { union { Object obj; ObjectProps; }
 
@@ -96,6 +106,9 @@ void obj_check(Object *self, void *user, void (*check)(void *user, Object *dep))
 }
 void obj_repr(Object *self, Formatting fmt, String_Builder *sb) {
     self->kind->repr(self, fmt, sb);
+}
+bool obj_eq(Object *a, Object *b) {
+    return a->kind == b->kind && a->kind->eq(a, b);
 }
 
 typedef struct {
@@ -115,16 +128,13 @@ typedef struct {
     int count, capacity;
 } SymbolIdDefs;
 
-typedef struct Trace Trace;
-typedef struct {
-    Trace **items;
-    int count, capacity;
-} Traces;
+typedef struct Context Context;
 
 int previous_object_count = 0;
 Stack stack = {0};
 ObjectList all_objects = {0};
 SymbolIdDefs symbol_defs = {0};
+Context *global_context = NULL;
 struct {
     int count;
     const char **args;
@@ -232,6 +242,8 @@ StartDef("trap");
     char data[];
 Default;
 
+bool M(eq)(Self *a, Self *b) { return a == b; }
+
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "trap(");
     repr_string((String_View) { .count = self->count, .data = self->data }, sb);
@@ -280,18 +292,24 @@ Object *pop(Position source) {
 StartDef("nil"); Default;
 
 Self *M(new)(void) {
-    return new_alloc(Self);
+    static Self *self = NULL;
+    if (self == NULL) self = new_alloc(Self);
+    return self;
 }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "nil");
 }
+
+bool M(eq)(Self *a, Self *b) { return true; }
 #undef Self
 
 #define Self Bool
 StartDef("bool");
     bool value;
 Default;
+
+bool M(eq)(Self *a, Self *b) { return a->value == b->value; }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "%s", self->value ? "true" : "false");
@@ -309,6 +327,8 @@ StartDef("int");
     int value;
 Default;
 
+bool M(eq)(Self *a, Self *b) { return a->value == b->value; }
+
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "%d", self->value);
 }
@@ -324,6 +344,8 @@ Self *M(new)(int v) {
 StartDef("float");
     double value;
 Default;
+
+bool M(eq)(Self *a, Self *b) { return a->value == b->value; }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "%.*g", (fmt.max_precision == 0 ? 9 : fmt.max_precision), self->value);
@@ -343,6 +365,8 @@ Self *M(new)(double v) {
 StartDef("symbol");
     int id;
 Default;
+
+bool M(eq)(Self *a, Self *b) { return a->id == b->id; }
 
 Self *M(new)(int symbol) {
     Self *self = new_alloc(Self);
@@ -376,6 +400,8 @@ StartDef("string");
     // (final `'\0'` byte not included in `count`)
     char data[]; 
 Default;
+
+bool M(eq)(Self *a, Self *b) { return a->count == b->count && memcmp(a->data, b->data, a->count) == 0; }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     if (fmt.is_literal) {
@@ -422,6 +448,8 @@ int M(find_last)(Self *self, Self *seq) {
 StartDef("list");
     ObjectList list;
 Custom;
+
+bool M(eq)(Self *a, Self *b) { return a == b; }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_append(sb, '[');
@@ -479,6 +507,14 @@ StartDef("tuple");
     Object *items[];
 Custom;
 
+bool M(eq)(Self *a, Self *b) {
+    if (a->count != b->count) return false;
+    for (int i = 0; i < a->count; i++) {
+        if (!obj_eq(a->items[i], b->items[i])) return false;
+    }
+    return true;
+}
+
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_append(sb, '(');
     for (int i = 0; i < self->count; i++) {
@@ -530,6 +566,8 @@ StartDef("context");
     Variables vars;
     bool done;
 Custom;
+
+bool M(eq)(Self *a, Self *b) { return a == b; }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "context(%p)", self);
@@ -594,6 +632,8 @@ StartDef("trace");
     Position call_site;
     int depth;
 Custom;
+
+bool M(eq)(Self *a, Self *b) { return a == b; }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     sb_appendf(sb, "trace(%p)", self);
@@ -674,6 +714,8 @@ StartDef("function");
     };
 Custom;
 
+bool M(eq)(Self *a, Self *b) { return a == b; }
+
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
     if (self->is_external) {
         sb_appendf(sb, "function(<external:%p>)", self->call);
@@ -740,7 +782,7 @@ void gc_step(Trace *trace) {
         Object *obj;
     again:
         obj = all_objects.items[i];
-        if (obj->stamp == stamp) continue;
+        if (obj->stamp == stamp || obj->kind == &Nil_kind) continue;
         obj_free(obj);
         all_objects.count--;
         if (i < all_objects.count) {
@@ -1002,6 +1044,9 @@ nevermind:
             nob_log(ERROR, PosFmt": functions must be preceded by a command", PosArg(*pos));
             exit(1);
         }
+        if (da_last(body).kind == Command_Symbol) {
+            nob_log(WARNING, PosFmt": trying to pass a function to a symbol; did you forget a 'def'?", PosArg(*pos));
+        }
         Position_step(pos);
         Command_Body fn_body = {0};
         while (next_command(pos, &fn_body));
@@ -1241,12 +1286,19 @@ void f_def(Position call_site, Trace *trace) {
         nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
         exit(1);
     }
-    Context_def(trace->context, (Variable) {
+    Variable *var = Context_def(trace->context, (Variable) {
         .constant = true,
         .name_id = symbol->id,
         .source = call_site,
         .value = v,
     });
+    if (var) {
+        nob_log(ERROR, PosFmt": constant '%.*s' already defined at "PosFmt,
+            PosArg(call_site),
+            SV_Arg(a->kind->kind_name),
+            PosArg(var->source));
+        exit(1);
+    }
 }
 
 void f_let(Position call_site, Trace *trace) {
@@ -1508,20 +1560,51 @@ void f_tern(Position call_site, Trace *trace) {
         nob_log(ERROR, PosFmt": expected 'bool', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
         exit(1);
     }
-    push(b ? if_true : if_false);
+    push(b->value ? if_true : if_false);
 }
 
-int main(int argc, const char **argv) {
-    assert(argc >= 2);
+void f_true(Position call_site, Trace *trace) { push(&Bool_new(true)->obj); }
+void f_false(Position call_site, Trace *trace) { push(&Bool_new(false)->obj); }
+
+void f_range(Position call_site, Trace *trace) {
+    Object *a = pop(call_site); unless_instance(Function, f, a) {
+        nob_log(ERROR, PosFmt": expected 'function' for second argument, got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    a = pop(call_site); unless_instance(Int, n, a) {
+        nob_log(ERROR, PosFmt": expected 'int' for first argument, got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    for (int i = 0; i < n->value; i++) {
+        push(&Int_new(i)->obj);
+        Function_call(f, call_site, trace);
+    }
+}
+
+void f_return(Position call_site, Trace *trace) {
+    Object *a = pop(call_site); unless_instance(Context, final_ctx, a) {
+        nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    for (Context *ctx = trace->context; ctx != NULL; ctx = ctx->parent) {
+        ctx->done = true;
+        if (ctx == final_ctx) return;
+    }
+    nob_log(ERROR, PosFmt": given context was not found", PosArg(call_site));
+    exit(1);
+}
+
+void f_load(Position call_site, Trace *trace) {
+    Object *a = pop(call_site); unless_instance(String, path, a) {
+        nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
     
-    cli_args.count = argc-2;
-    cli_args.args = argv+2;
-    
-    const char *file_name = argv[1];
+    const char *file_name = path->data;
     String_Builder sb = {0};
-    if (!read_entire_file(file_name, &sb)) return 1;
+    if (!read_entire_file(file_name, &sb)) exit(1);
     da_append(&sb, 0);
-    
+
     Command_Body program = {0};
     Position start = { .file = file_name, .data = sb_to_sv(sb) };
     {
@@ -1530,10 +1613,24 @@ int main(int argc, const char **argv) {
         assert(!*position.data.data);
     }
     
+    Function *function = Function_new(program, global_context, start);
+    Trace *trace2 = Trace_new(trace, global_context, start);
+    Function_run(function, start, trace2);
+}
+
+int main(int argc, const char **argv) {
+    assert(argc >= 2);
+    
     Context *ctx = Context_new(NULL);
+    global_context = ctx;
     
     Context_put_function(ctx, "argv", f_argv);
+    Context_put_function(ctx, "exit", f_exit);
     Context_put_function(ctx, "cmd", f_cmd);
+    Context_put_function(ctx, "load", f_load);
+    
+    Context_put_function(ctx, "true", f_true);
+    Context_put_function(ctx, "false", f_false);
     
     Context_put_function(ctx, "dump", f_dump);
     Context_put_function(ctx, "print", f_print);
@@ -1552,6 +1649,7 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "in-context", f_in_context);
     Context_put_function(ctx, "def", f_def);
     Context_put_function(ctx, "let", f_let);
+    Context_put_function(ctx, "return", f_return);
     
     Context_put_function(ctx, "string", f_string);
     Context_put_function(ctx, "set", f_set);
@@ -1559,8 +1657,9 @@ int main(int argc, const char **argv) {
     
     Context_put_function(ctx, "?", f_tern);
     
-    Context_put_function(ctx, ":?:", f_iter_i);
+    Context_put_function(ctx, "<::>", f_iter_i);
     Context_put_function(ctx, "::", f_iter);
+    Context_put_function(ctx, "<>", f_range);
     
     Context_put_function(ctx, ".", f_noop);
     
@@ -1570,6 +1669,22 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "/", f_div);
     Context_put_function(ctx, "//", f_flrdiv);
     Context_put_function(ctx, "%", f_mod);
+    
+    cli_args.count = argc-2;
+    cli_args.args = argv+2;
+    
+    const char *file_name = argv[1];
+    String_Builder sb = {0};
+    if (!read_entire_file(file_name, &sb)) return 1;
+    da_append(&sb, 0);
+    
+    Command_Body program = {0};
+    Position start = { .file = file_name, .data = sb_to_sv(sb) };
+    {
+        Position position = start;
+        while (next_command(&position, &program));
+        assert(!*position.data.data);
+    }
     
     new_frame();
     Function *function = Function_new(program, ctx, start);

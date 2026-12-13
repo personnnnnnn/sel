@@ -1,4 +1,4 @@
-'! def { =x x }
-';? def { .{} .{1 exit} ? ! }
+"std.sel" load
+'run def { cmd ;? }
 
-cmd { "cc" "-o" "sel" "sel.c" "-lm" } ;?
+run { "cc" "-o" "sel" "sel.c" "-lm" }
