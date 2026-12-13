@@ -761,7 +761,7 @@ void M(run)(Self *self, Position call_site, Trace *trace) {
 
 void M(call)(Self *self, Position call_site, Trace *trace) {
     if (!self->is_external) {
-        trace = Trace_new(trace, Context_new(trace->context), call_site);
+        trace = Trace_new(trace, Context_new(self->parent_context), call_site);
     }
     M(run)(self, call_site, trace);
 }
@@ -1295,7 +1295,7 @@ void f_def(Position call_site, Trace *trace) {
     if (var) {
         nob_log(ERROR, PosFmt": constant '%.*s' already defined at "PosFmt,
             PosArg(call_site),
-            SV_Arg(a->kind->kind_name),
+            SV_Arg(Symbol_get_string(var->name_id)),
             PosArg(var->source));
         exit(1);
     }
@@ -1498,7 +1498,7 @@ void f_idx(Position call_site, Trace *trace) {
     }
     if_instance(Tuple, tup, a) {
         if (i->value < 0 || i->value >= tup->count) {
-            nob_log(ERROR, PosFmt": index '%d' outside of range for list of ngth '%d'",
+            nob_log(ERROR, PosFmt": index '%d' outside of range for list of length '%d'",
                 PosArg(call_site), i->value, tup->count);
             exit(1);
         }
@@ -1512,6 +1512,32 @@ void f_idx(Position call_site, Trace *trace) {
             exit(1);
         }
         push(&String_new(&str->data[i->value], 1)->obj);
+        return;
+    }
+    
+    nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for first argument, got '%.*s'",
+        PosArg(call_site), SV_Arg(a->kind->kind_name));
+    exit(1);
+}
+
+void f_symbol(Position call_site, Trace *trace) {
+    f_string(call_site, trace);
+    String *s = (String*) pop(call_site);
+    push(&Symbol_new(Symbol_find_or_register((String_View) { .count = s->count, .data = s->data }))->obj);
+}
+
+void f_len(Position call_site, Trace *trace) {
+    Object *a = pop(call_site);
+    if_instance(List, list, a) {
+        push(&Int_new(list->list.count)->obj);
+        return;
+    }
+    if_instance(Tuple, tup, a) {
+        push(&Int_new(tup->count)->obj);
+        return;
+    }
+    if_instance(String, str, a) {
+        push(&Int_new(str->count)->obj);
         return;
     }
     
@@ -1618,6 +1644,36 @@ void f_load(Position call_site, Trace *trace) {
     Function_run(function, start, trace2);
 }
 
+void f_join(Position call_site, Trace *trace) {
+    static String_Builder sb = {0};
+    sb.count = 0;
+    Object *a = pop(call_site); unless_instance(Function, f, a) {
+        nob_log(ERROR, PosFmt": expected 'function', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    
+    new_frame();
+    Function_call(f, call_site, trace);
+    ObjectList list = pop_frame();
+    
+    
+    for (int i = 0; i < list.count; i++) {
+        Object *a = list.items[i]; unless_instance(String, s, a) {
+            nob_log(ERROR, PosFmt": expected only values of type 'string', got '%.*s' at index '%d'",
+                PosArg(call_site), SV_Arg(a->kind->kind_name), i);
+            exit(1);
+        }
+        da_append_many(&sb, s->data, s->count);
+    }
+    
+    push(&String_new(sb.items, sb.count)->obj);
+    da_free(list);
+}
+
+void f_eq(Position call_site, Trace *trace) {
+    push(&Bool_new(obj_eq(pop(call_site), pop(call_site)))->obj);
+}
+
 int main(int argc, const char **argv) {
     assert(argc >= 2);
     
@@ -1652,14 +1708,20 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "return", f_return);
     
     Context_put_function(ctx, "string", f_string);
+    Context_put_function(ctx, "symbol", f_symbol);
+    Context_put_function(ctx, "join", f_join);
+    
     Context_put_function(ctx, "set", f_set);
     Context_put_function(ctx, "get", f_get);
     
     Context_put_function(ctx, "?", f_tern);
+    Context_put_function(ctx, "==", f_eq);
     
     Context_put_function(ctx, "<::>", f_iter_i);
     Context_put_function(ctx, "::", f_iter);
     Context_put_function(ctx, "<>", f_range);
+    Context_put_function(ctx, "len", f_len);
+    Context_put_function(ctx, "idx", f_idx);
     
     Context_put_function(ctx, ".", f_noop);
     

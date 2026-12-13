@@ -1,4 +1,4 @@
 "std.sel" load
-'run def { cmd ;? }
-
-run { "cc" "-o" "sel" "sel.c" "-lm" }
+'f def { 0 =v ! }
+'g def { 1 =v f { $v dump } }
+g # previously, this was outputting 0

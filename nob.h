@@ -1989,10 +1989,10 @@ NOBDEF void nob_default_log_handler(Nob_Log_Level level, const char *fmt, va_lis
         prefix = "[INFO] ";
         break;
     case NOB_WARNING:
-        prefix = "[WARN] ";
+        prefix = "[WARNING] ";
         break;
     case NOB_ERROR:
-        prefix = "[ERR] ";
+        prefix = "[ERROR] ";
         break;
     case NOB_NO_LOGS: return;
     default:

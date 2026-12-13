@@ -28,8 +28,19 @@
 # For now I guess you have `load`
 
 '! def { =x x }
+'~ def { =x }
 'dup def { =x $x $x }
 'swp def { =a =b $a $b }
 '?! def { swp ? ! }
 ';? def { ?! {} {1 exit} }
 'curr-context def { curr-trace trace-parent trace-context }
+'run-cmd def { cmd ;? }
+'.. def { :: {} }
+'not def { false true ? }
+'!= def { == not }
+'is-zero def { 0 == }
+'and def { =a =b $a $b false ? }
+'or def { =a =b $a true $b ? }
+'lstrip def {<::> {
+    =i =v $i 0 == ?! {} {$v}
+}}

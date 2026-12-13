@@ -1,0 +1,68 @@
+"std.sel" load
+
+() =tasks
+
+'task def {
+    curr-trace trace-parent trace-context =ctx
+    =f =n
+    ($tasks .. $n) =tasks
+    $n $f $ctx in-context {def}
+}
+
+'flags def {"-Wall" "-Wextra" "-Werror" "-Wno-unused-parameter" "-Wno-discarded-qualifiers"}
+'deps def {"-lm" "-I."}
+'cc def {"cc"}
+'debug def {"-ggdb" "-O0"}
+
+'sel def {"-o" "sel" "sel.c"}
+
+'build task { =args
+    $args len 1 ==
+    ?! {$args 0 idx "-h" ==} {false}
+    ?! {
+        "build:" error
+        "    builds the project to './sel'" error
+        "    `./sel build.sel build -d` builds an executable for debugging" error
+        false
+    } {
+        cmd {
+            cc flags sel
+            $args len 1 ==
+            ?! {$args 0 idx "-d" ==} {false}
+            ?! {debug} {}
+            deps
+        }
+    }
+}
+
+'run task { =args
+    $args len 1 ==
+    ?! {$args 0 idx "-h" ==} {false}
+    ?! {
+        "run [args]:" error
+        "    runs 'build' then executes './sel [args]'" error
+        false
+    } {
+        () build ?! {
+            cmd {"./sel" $args ..}
+        } {false}
+    }
+}
+
+'help task { =args
+    $args len 1 ==
+    ?! {$args 0 idx "-h" ==} {false}
+    ?! {
+        "help:" error
+        "    prints this help screen" error
+        false
+    } {
+        $tasks :: { =t ("-h") $t get ! ~ }
+        false
+    }
+}
+
+(argv) () == ?! {() help} {
+    (argv) (lstrip)
+    (argv) 0 idx symbol get !
+}
