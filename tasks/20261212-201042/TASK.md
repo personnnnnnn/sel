@@ -1,5 +1,5 @@
 # String escapes
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 500
 - TAGS: parsing

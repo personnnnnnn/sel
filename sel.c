@@ -154,23 +154,42 @@ void *new_alloc(int n, ObjectKind *kind) {
     track(p);
     return p;
 }
+
 #define new_alloc(T) ((T*) new_alloc(sizeof(T), &NS(kind, T)))
 #define is_instance(T, ...) (((Object*) (__VA_ARGS__))->kind == &NS(kind, T))
 // NOTE: you cannot chain these macros after an `else` like a normal if branch
 #define if_instance(T, t, ...) T *t = (T*) (__VA_ARGS__); if (is_instance(T, __VA_ARGS__))
 #define unless_instance(T, t, ...) T *t = (T*) (__VA_ARGS__); if (!is_instance(T, __VA_ARGS__))
 
+char from_hex_digit(int x) {
+    if (x <= 9) return x + '0';
+    return x + 'a' - 10;
+}
+
 void repr_string(String_View sv, String_Builder *sb) {
     sb_appendf(sb, "\"");
     for (size_t i = 0; i < sv.count; i++) {
         switch (sv.data[i]) {
-            case 0: sb_appendf(sb, "\\0"); break;
+            case '\0': sb_appendf(sb, "\\0"); break;
+            case '\a': sb_appendf(sb, "\\a"); break;
+            case '\b': sb_appendf(sb, "\\b"); break;
+            case '\e': sb_appendf(sb, "\\e"); break;
+            case '\f': sb_appendf(sb, "\\f"); break;
+            case '\v': sb_appendf(sb, "\\v"); break;
             case '\n': sb_appendf(sb, "\\n"); break;
             case '\t': sb_appendf(sb, "\\t"); break;
             case '\r': sb_appendf(sb, "\\r"); break;
             case '"': sb_appendf(sb, "\\\""); break;
             case '\\': sb_appendf(sb, "\\\\"); break;
-            default: da_append(sb, sv.data[i]); break;
+            default: {
+                if (' ' <= sv.data[i] && sv.data[i] <= '~') {
+                    da_append(sb, sv.data[i]);
+                } else {
+                    sb_appendf(sb, "\\x%c%c",
+                        from_hex_digit((sv.data[i] & 0xf0) >> 4),
+                        from_hex_digit(sv.data[i] & 0x0f));
+                }
+            } break;
         }
     }
     sb_appendf(sb, "\"");
@@ -812,6 +831,19 @@ void Position_skip_whitespace(Position *self) {
     }
 }
 
+int to_hex_digit(char c) {
+    if ('0' <= c && c <= '9') {
+        return c - '0';
+    }
+    if ('a' <= c && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if ('A' <= c && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
 bool next_command(Position *pos, Command_Body *body) {
     Position_skip_whitespace(pos);
     Position start = *pos;
@@ -976,7 +1008,7 @@ nevermind:
         String_Builder sb = {0};
         for (;;) {
             if (*pos->data.data == 0 || *pos->data.data == '\n') {
-                nob_log(ERROR, PosFmt": unclosed string", PosArg(start));
+                nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
                 exit(1);
             }
             if (*pos->data.data == '\"') {
@@ -987,8 +1019,52 @@ nevermind:
                 Position_step(pos);
                 continue;
             }
-            // TASK(20261212-201042): String escapes
-            TODO("next_command(): string escapes");
+            
+            Position escape_start = *pos;
+            Position_step(pos);
+            char c = *pos->data.data;
+            Position_step(pos);
+            switch (c) {
+                case 0: case '\n': {
+                    nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
+                    exit(1);
+                }
+                case '\\': case '\'': case '"': da_append(&sb, *pos->data.data); break;
+                case '0': da_append(&sb, 0); break;
+                case 'a': da_append(&sb, '\a'); break;
+                case 'b': da_append(&sb, '\b'); break;
+                case 'e': da_append(&sb, '\e'); break;
+                case 'f': da_append(&sb, '\f'); break;
+                case 'v': da_append(&sb, '\v'); break;
+                case 'n': da_append(&sb, '\n'); break;
+                case 't': da_append(&sb, '\t'); break;
+                case 'r': da_append(&sb, '\r'); break;
+                case 'x': {
+                    if (*pos->data.data == 0 || *pos->data.data == '\n') {
+                        nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
+                        exit(1);
+                    }
+                    char a = *pos->data.data;
+                    Position_step(pos);
+                    if (*pos->data.data == 0 || *pos->data.data == '\n') {
+                        nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
+                        exit(1);
+                    }
+                    char b = *pos->data.data;
+                    Position_step(pos);
+                    int d1 = to_hex_digit(a);
+                    int d2 = to_hex_digit(b);
+                    if (d1 == -1 || d2 == -2) {
+                        nob_log(ERROR, PosFmt": '\\x' expects 2 hex digits", PosArg(escape_start));
+                        exit(1);
+                    }
+                    da_append(&sb, (d1<<4)|d2);
+                } break;
+                default: {
+                    nob_log(ERROR, PosFmt": invalid escape: '\\%c'", PosArg(*pos), c);
+                    exit(1);
+                }
+            }
         }
         Position_step(pos);
         da_append(body, ((Command) { .kind = Command_String, .s = sb_to_sv(sb), .source = start }));
@@ -1065,7 +1141,7 @@ void f_set(Position call_site, Trace *trace) {
     Context_set(trace->context, symbol->id, pop(call_site), call_site);
 }
 
-void f_trace(Position call_site, Trace *trace) {
+void f_curr_trace(Position call_site, Trace *trace) {
     push(&trace->obj);
 }
 
@@ -1113,8 +1189,79 @@ void f_in_context(Position call_site, Trace *call_trace) {
     Function_run(f, call_site, child_trace);
 }
 
-void f_iter(Position call_site, Trace *trace) {
+void f_iter_i(Position call_site, Trace *trace) {
+    Object *a;
+    a = pop(call_site); unless_instance(Function, f, a) {
+        nob_log(ERROR, PosFmt": expected 'function' for first argument, got '%.*s'",
+            PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
     
+    a = pop(call_site);
+    if_instance(List, list, a) {
+        for (int i = 0; i < list->list.count; i++) {
+            push(list->list.items[i]);
+            push(&Int_new(i)->obj);
+            Function_call(f, call_site, trace);
+        }
+        return;
+    }
+    if_instance(Tuple, tup, a) {
+        for (int i = 0; i < tup->count; i++) {
+            push(tup->items[i]);
+            push(&Int_new(i)->obj);
+            Function_call(f, call_site, trace);
+        }
+        return;
+    }
+    if_instance(String, str, a) {
+        for (int i = 0; i < str->count; i++) {
+            push(&String_new(&str->data[i], 1)->obj);
+            push(&Int_new(i)->obj);
+            Function_call(f, call_site, trace);
+        }
+        return;
+    }
+    
+    nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for second argument, got '%.*s'",
+        PosArg(call_site), SV_Arg(a->kind->kind_name));
+    exit(1);
+}
+
+void f_iter(Position call_site, Trace *trace) {
+    Object *a;
+    a = pop(call_site); unless_instance(Function, f, a) {
+        nob_log(ERROR, PosFmt": expected 'function' for first argument, got '%.*s'",
+            PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    
+    a = pop(call_site);
+    if_instance(List, list, a) {
+        for (int i = 0; i < list->list.count; i++) {
+            push(list->list.items[i]);
+            Function_call(f, call_site, trace);
+        }
+        return;
+    }
+    if_instance(Tuple, tup, a) {
+        for (int i = 0; i < tup->count; i++) {
+            push(tup->items[i]);
+            Function_call(f, call_site, trace);
+        }
+        return;
+    }
+    if_instance(String, str, a) {
+        for (int i = 0; i < str->count; i++) {
+            push(&String_new(&str->data[i], 1)->obj);
+            Function_call(f, call_site, trace);
+        }
+        return;
+    }
+    
+    nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for second argument, got '%.*s'",
+        PosArg(call_site), SV_Arg(a->kind->kind_name));
+    exit(1);
 }
 
 int main(int argc, const char **argv) {
@@ -1134,7 +1281,7 @@ int main(int argc, const char **argv) {
     
     Context *ctx = Context_new(NULL);
     
-    Context_put_function(ctx, "curr-trace", f_trace);
+    Context_put_function(ctx, "curr-trace", f_curr_trace);
     Context_put_function(ctx, "trace-parent", f_trace_parent);
     Context_put_function(ctx, "trace-context", f_trace_context);
     Context_put_function(ctx, "context-parent", f_context_parent);
@@ -1143,6 +1290,9 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "string", f_string);
     Context_put_function(ctx, "dump", f_dump);
     Context_put_function(ctx, "set", f_set);
+    
+    Context_put_function(ctx, ":?:", f_iter_i);
+    Context_put_function(ctx, "::", f_iter);
     
     Context_put_function(ctx, ".", f_noop);
     
