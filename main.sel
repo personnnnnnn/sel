@@ -1,4 +1,7 @@
 "std.sel" load
-'f def { 0 =v ! }
-'g def { 1 =v f { $v dump } }
-g # previously, this was outputting 0
+
+420 =v
+if {$v 0 eq} {"v is 0" info}
+else-if {$v 1 eq} {"v is 1" info}
+else-if {$v 69 eq} {"v is nice" info}
+else {"man idk" info}

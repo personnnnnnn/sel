@@ -17,8 +17,8 @@
 'sel def {"-o" "sel" "sel.c"}
 
 'build task { =args
-    $args len 1 ==
-    ?! {$args 0 idx "-h" ==} {false}
+    $args len 1 eq
+    ?! {$args 0 idx "-h" eq} {false}
     ?! {
         "build:" error
         "    builds the project to './sel'" error
@@ -27,8 +27,8 @@
     } {
         cmd {
             cc flags sel
-            $args len 1 ==
-            ?! {$args 0 idx "-d" ==} {false}
+            $args len 1 eq
+            ?! {$args 0 idx "-d" eq} {false}
             ?! {debug} {}
             deps
         }
@@ -36,8 +36,8 @@
 }
 
 'run task { =args
-    $args len 1 ==
-    ?! {$args 0 idx "-h" ==} {false}
+    $args len 1 eq
+    ?! {$args 0 idx "-h" eq} {false}
     ?! {
         "run [args]:" error
         "    runs 'build' then executes './sel [args]'" error
@@ -49,9 +49,19 @@
     }
 }
 
+'size task { =args
+    $args len 1 eq
+    ?! {$args 0 idx "-h" eq} {false}
+    ?! {
+        "size:" error
+        "    prints the number of semicolons in `sel.c`" error
+        false
+    } {cmd { "bash" "-c" "cat sel.c | tr -dc ';' | wc -c" }}
+}
+
 'help task { =args
-    $args len 1 ==
-    ?! {$args 0 idx "-h" ==} {false}
+    $args len 1 eq
+    ?! {$args 0 idx "-h" eq} {false}
     ?! {
         "help:" error
         "    prints this help screen" error
@@ -62,7 +72,7 @@
     }
 }
 
-(argv) () == ?! {() help} {
+(argv) () eq ?! {() help} {
     (argv) (lstrip)
     (argv) 0 idx symbol get !
 }

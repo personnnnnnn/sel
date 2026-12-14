@@ -34,13 +34,36 @@
 '?! def { swp ? ! }
 ';? def { ?! {} {1 exit} }
 'curr-context def { curr-trace trace-parent trace-context }
+'parent-context def { curr-trace trace-parent trace-parent trace-context }
 'run-cmd def { cmd ;? }
 '.. def { :: {} }
 'not def { false true ? }
-'!= def { == not }
-'is-zero def { 0 == }
+'neq def { eq not }
 'and def { =a =b $a $b false ? }
 'or def { =a =b $a true $b ? }
-'lstrip def {<::> {
-    =i =v $i 0 == ?! {} {$v}
-}}
+'lstrip def {<::> {=i =v $i 0? ?! {} {$v}}}
+'0? def { 0 eq }
+'nada? def { nada eq }
+'_set-if-res def { =ctx =b
+    '__var-if-res $b
+    '__var-if-res $ctx in-context {var-exists}
+    ?! {swp $ctx in-context {set}} {$ctx in-context {let}}
+}
+'_get-if-res def { =ctx
+    '__var-if-res $ctx in-context {var-exists}
+    ?! {$ctx in-context {$__var-if-res}} {false}
+}
+'if def { =cond =body
+    parent-context =ctx
+    cond dup =c $ctx _set-if-res
+    $c ?! {body} {}
+}
+'beep def { "beep" info }
+'else-if def { =cond =body
+    parent-context =ctx
+    $ctx _get-if-res ?! {} {
+        cond dup =c $ctx _set-if-res
+        $c ?! {body} {}
+    }
+}
+'else def { =body parent-context _get-if-res ?! {} {body} }

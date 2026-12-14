@@ -288,8 +288,8 @@ Object *pop(Position source) {
     exit(1);
 }
 
-#define Self Nil
-StartDef("nil"); Default;
+#define Self Nada
+StartDef("nada"); Default;
 
 Self *M(new)(void) {
     static Self *self = NULL;
@@ -298,7 +298,7 @@ Self *M(new)(void) {
 }
 
 void M(repr)(Self *self, Formatting fmt, String_Builder *sb) {
-    sb_appendf(sb, "nil");
+    sb_appendf(sb, "nada");
 }
 
 bool M(eq)(Self *a, Self *b) { return true; }
@@ -587,11 +587,19 @@ Self *M(new)(Self *parent) {
     return self;
 }
 
-Variable *M(var)(Self *self, int name_id) {
+Variable *M(var_local)(Self *self, int name_id) {
     for (int i = 0; i < self->vars.count; i++) {
         if (self->vars.items[i].name_id == name_id) {
             return &self->vars.items[i];
         }
+    }
+    return NULL;
+}
+
+Variable *M(var)(Self *self, int name_id) {
+    Variable *v = M(var_local)(self, name_id);
+    if (v != NULL) {
+        return v;
     }
     if (self->parent != NULL) {
         return M(var)(self->parent, name_id);
@@ -782,7 +790,7 @@ void gc_step(Trace *trace) {
         Object *obj;
     again:
         obj = all_objects.items[i];
-        if (obj->stamp == stamp || obj->kind == &Nil_kind) continue;
+        if (obj->stamp == stamp || obj->kind == &Nada_kind) continue;
         obj_free(obj);
         all_objects.count--;
         if (i < all_objects.count) {
@@ -932,15 +940,10 @@ bool next_command(Position *pos, Command_Body *body) {
     if (*pos->data.data == '\'') {
         Position_step(pos);
         String_View symbol = { .count = 0, .data = pos->data.data };
-/* aligning */ if (STRING_CONTAINS(ALNUM, *pos->data.data)) {
-            while (STRING_CONTAINS(ALNUM, *pos->data.data)) {
+        if (STRING_CONTAINS(ALNUM SYMBOLS, *pos->data.data)) {
+            while (STRING_CONTAINS(ALNUM SYMBOLS, *pos->data.data)) {
                 Position_step(pos);
                 // is this bad? this is probably bad, right?
-                symbol.count++;
-            }
-        } else if (STRING_CONTAINS(SYMBOLS, *pos->data.data)) {
-            while (STRING_CONTAINS(SYMBOLS, *pos->data.data)) {
-                Position_step(pos);
                 // but it's so convenient...
                 symbol.count++;
             }
@@ -961,8 +964,8 @@ bool next_command(Position *pos, Command_Body *body) {
         bool is_valid_number = true;
         bool num_is_floating_point = false;
         String_View symbol = { .count = 0, .data = pos->data.data };
-/* aligning */ if (STRING_CONTAINS(ALNUM, *pos->data.data)) {
-            while (STRING_CONTAINS(ALNUM, *pos->data.data)) {
+        if (STRING_CONTAINS(ALNUM SYMBOLS, *pos->data.data)) {
+            while (STRING_CONTAINS(ALNUM SYMBOLS, *pos->data.data)) {
                 if (symbol.count == 0 && *pos->data.data == '-') {
                     goto business_as_usual;
                 }
@@ -978,12 +981,6 @@ business_as_usual:
                 Position_step(pos);
                 symbol.count++;
             }
-        } else if (STRING_CONTAINS(SYMBOLS, *pos->data.data)) {
-            while (STRING_CONTAINS(SYMBOLS, *pos->data.data)) {
-                Position_step(pos);
-                symbol.count++;
-            }
-            is_valid_number = false;
         }
 
         if (sv_eq(symbol, SVLIT("-.")) || sv_eq(symbol, SVLIT("-")) || sv_eq(symbol, SVLIT("."))) {
@@ -1009,26 +1006,17 @@ business_as_usual:
             return true;
         }
         
-        if (symbol.count == 1 && STRING_CONTAINS("$=", *symbol.data)) {
-            String_View symbol2 = { .count = 0,  .data = pos->data.data };
-/* aligning ... */ if (STRING_CONTAINS(ALNUM, *pos->data.data)) {
-                while (STRING_CONTAINS(ALNUM, *pos->data.data)) {
-                    Position_step(pos);
-                    symbol2.count++;
-                }
-            }
-            if (symbol2.count == 0) {
-                goto nevermind;
-            }
+        if (STRING_CONTAINS("$=", *symbol.data) && symbol.count != 1) {
+            char c = *symbol.data;
+            sv_chop_left(&symbol, 1);
             da_append(body, ((Command) {
-                .kind = *symbol.data == '$' ? Command_Get : Command_Set,
+                .kind = c == '$' ? Command_Get : Command_Set,
                 .braces = {0},
                 .source = start,
-                .i = Symbol_find_or_register(symbol2),
+                .i = Symbol_find_or_register(symbol),
             }));
             return true;
         }
-nevermind:
         
         da_append(body, ((Command) {
             .braces = {0},
@@ -1188,7 +1176,7 @@ BINOP(sub, -); SIMPLE_ARITH_FN(f_sub, "-", isub, dsub, Int_new, Float_new);
 BINOP(mul, *); SIMPLE_ARITH_FN(f_mul, "*", imul, dmul, Int_new, Float_new);
 BINOP(div, /); SIMPLE_ARITH_FN(f_div, "/", idiv, ddiv, Float_new, Float_new);
 
-int flrdiv(float a, float b) { return (int) (a / b); }
+int flrdiv(double a, double b) { return (int) (a / b); }
 SIMPLE_ARITH_FN(f_flrdiv, "//", idiv, flrdiv, Int_new, Int_new);
 
 int imod(int a, int b) { return a - (a / b) * b; }
@@ -1340,7 +1328,7 @@ void f_trace_parent(Position call_site, Trace *call_trace) {
         nob_log(ERROR, PosFmt": expected 'trace', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
         exit(1);
     }
-    push(trace->parent ? &trace->parent->obj : &Nil_new()->obj);
+    push(trace->parent ? &trace->parent->obj : &Nada_new()->obj);
 }
 
 void f_trace_context(Position call_site, Trace *call_trace) {
@@ -1358,7 +1346,7 @@ void f_context_parent(Position call_site, Trace *call_trace) {
         nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
         exit(1);
     }
-    push(ctx->parent ? &ctx->parent->obj : &Nil_new()->obj);
+    push(ctx->parent ? &ctx->parent->obj : &Nada_new()->obj);
 }
 
 void f_set_context_parent(Position call_site, Trace *call_trace) {
@@ -1369,8 +1357,8 @@ void f_set_context_parent(Position call_site, Trace *call_trace) {
     }
     a = pop(call_site);
     unless_instance(Context, parent, a) {
-        if_instance(Nil, nil, a) {
-            (void) nil;
+        if_instance(Nada, nada, a) {
+            (void) nada;
             ctx->parent = NULL;
             return;
         }
@@ -1591,6 +1579,7 @@ void f_tern(Position call_site, Trace *trace) {
 
 void f_true(Position call_site, Trace *trace) { push(&Bool_new(true)->obj); }
 void f_false(Position call_site, Trace *trace) { push(&Bool_new(false)->obj); }
+void f_nada(Position call_site, Trace *trace) { push(&Nada_new()->obj); }
 
 void f_range(Position call_site, Trace *trace) {
     Object *a = pop(call_site); unless_instance(Function, f, a) {
@@ -1674,6 +1663,27 @@ void f_eq(Position call_site, Trace *trace) {
     push(&Bool_new(obj_eq(pop(call_site), pop(call_site)))->obj);
 }
 
+bool ilt(int a, int b) { return a < b; }
+bool igt(int a, int b) { return a > b; }
+bool ilte(int a, int b) { return a <= b; }
+bool igte(int a, int b) { return a >= b; }
+bool flt(double a, double b) { return a < b; }
+bool fgt(double a, double b) { return a > b; }
+bool flte(double a, double b) { return a <= b; }
+bool fgte(double a, double b) { return a >= b; }
+SIMPLE_ARITH_FN(f_lt, "<", ilt, flt, Bool_new, Bool_new);
+SIMPLE_ARITH_FN(f_lte, "<=", ilte, flt, Bool_new, Bool_new);
+SIMPLE_ARITH_FN(f_gt, ">", igt, flt, Bool_new, Bool_new);
+SIMPLE_ARITH_FN(f_gte, ">=", igte, flt, Bool_new, Bool_new);
+
+void f_var_exists(Position call_site, Trace *trace) {
+    Object *a = pop(call_site); unless_instance(Symbol, s, a) {
+        nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    push(&Bool_new(Context_var_local(trace->context, s->id) != NULL)->obj);
+}
+
 int main(int argc, const char **argv) {
     assert(argc >= 2);
     
@@ -1687,6 +1697,7 @@ int main(int argc, const char **argv) {
     
     Context_put_function(ctx, "true", f_true);
     Context_put_function(ctx, "false", f_false);
+    Context_put_function(ctx, "nada", f_nada);
     
     Context_put_function(ctx, "dump", f_dump);
     Context_put_function(ctx, "print", f_print);
@@ -1703,6 +1714,7 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "context-parent", f_context_parent);
     Context_put_function(ctx, "set-context-parent", f_set_context_parent);
     Context_put_function(ctx, "in-context", f_in_context);
+    Context_put_function(ctx, "var-exists", f_var_exists);
     Context_put_function(ctx, "def", f_def);
     Context_put_function(ctx, "let", f_let);
     Context_put_function(ctx, "return", f_return);
@@ -1715,7 +1727,7 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "get", f_get);
     
     Context_put_function(ctx, "?", f_tern);
-    Context_put_function(ctx, "==", f_eq);
+    Context_put_function(ctx, "eq", f_eq);
     
     Context_put_function(ctx, "<::>", f_iter_i);
     Context_put_function(ctx, "::", f_iter);
@@ -1731,6 +1743,11 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "/", f_div);
     Context_put_function(ctx, "//", f_flrdiv);
     Context_put_function(ctx, "%", f_mod);
+    
+    Context_put_function(ctx, "<", f_lt);
+    Context_put_function(ctx, "<=", f_lte);
+    Context_put_function(ctx, ">", f_gt);
+    Context_put_function(ctx, ">=", f_gte);
     
     cli_args.count = argc-2;
     cli_args.args = argv+2;
