@@ -58,7 +58,6 @@
     cond dup =c $ctx _set-if-res
     $c ?! {body} {}
 }
-'beep def { "beep" info }
 'else-if def { =cond =body
     parent-context =ctx
     $ctx _get-if-res ?! {} {
@@ -66,4 +65,8 @@
         $c ?! {body} {}
     }
 }
-'else def { =body parent-context _get-if-res ?! {} {body} }
+'else def {=body parent-context _get-if-res ?! {} {body}}
+'loop def {=body curr-trace =tr repeat {$tr body}}
+'while def {=cond =body loop {=tr cond ?! {body} {$tr return}}}
+'unless def {=cond =body while {cond not} {body}}
+'beep def {"beep" info}

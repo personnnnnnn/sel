@@ -1597,15 +1597,15 @@ void f_range(Position call_site, Trace *trace) {
 }
 
 void f_return(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(Context, final_ctx, a) {
-        nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+    Object *a = pop(call_site); unless_instance(Trace, final_trace, a) {
+        nob_log(ERROR, PosFmt": expected 'trace', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
         exit(1);
     }
-    for (Context *ctx = trace->context; ctx != NULL; ctx = ctx->parent) {
-        ctx->done = true;
-        if (ctx == final_ctx) return;
+    for (Trace *t = trace; t != NULL; t = t->parent) {
+        t->context->done = true;
+        if (t == final_trace) return;
     }
-    nob_log(ERROR, PosFmt": given context was not found", PosArg(call_site));
+    nob_log(ERROR, PosFmt": given trace was not in function stack", PosArg(call_site));
     exit(1);
 }
 
@@ -1684,6 +1684,16 @@ void f_var_exists(Position call_site, Trace *trace) {
     push(&Bool_new(Context_var_local(trace->context, s->id) != NULL)->obj);
 }
 
+void f_repeat(Position call_site, Trace *trace) {
+    Object *a = pop(call_site); unless_instance(Function, f, a) {
+        nob_log(ERROR, PosFmt": expected 'function', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
+        exit(1);
+    }
+    while (!trace->context->done) {
+        Function_call(f, call_site, trace);
+    }
+}
+
 int main(int argc, const char **argv) {
     assert(argc >= 2);
     
@@ -1717,7 +1727,6 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "var-exists", f_var_exists);
     Context_put_function(ctx, "def", f_def);
     Context_put_function(ctx, "let", f_let);
-    Context_put_function(ctx, "return", f_return);
     
     Context_put_function(ctx, "string", f_string);
     Context_put_function(ctx, "symbol", f_symbol);
@@ -1726,16 +1735,16 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "set", f_set);
     Context_put_function(ctx, "get", f_get);
     
+    Context_put_function(ctx, ".", f_noop);
+    Context_put_function(ctx, "return", f_return);
     Context_put_function(ctx, "?", f_tern);
-    Context_put_function(ctx, "eq", f_eq);
+    Context_put_function(ctx, "repeat", f_repeat);
     
     Context_put_function(ctx, "<::>", f_iter_i);
     Context_put_function(ctx, "::", f_iter);
     Context_put_function(ctx, "<>", f_range);
     Context_put_function(ctx, "len", f_len);
     Context_put_function(ctx, "idx", f_idx);
-    
-    Context_put_function(ctx, ".", f_noop);
     
     Context_put_function(ctx, "+", f_add);
     Context_put_function(ctx, "-", f_sub);
@@ -1744,6 +1753,7 @@ int main(int argc, const char **argv) {
     Context_put_function(ctx, "//", f_flrdiv);
     Context_put_function(ctx, "%", f_mod);
     
+    Context_put_function(ctx, "eq", f_eq);
     Context_put_function(ctx, "<", f_lt);
     Context_put_function(ctx, "<=", f_lte);
     Context_put_function(ctx, ">", f_gt);
