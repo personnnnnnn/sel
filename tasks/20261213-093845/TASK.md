@@ -1,6 +1,6 @@
 # Proper error reporting with traceing
 
-- STATUS: OPEN
+- STATUS: CLOSED
 - PRIORITY: 200
 - TAGS: errors
 

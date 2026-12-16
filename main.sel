@@ -1,7 +1,6 @@
 "std.sel" load
 
-420 =v
-if {$v 0 eq} {"v is 0" info}
-else-if {$v 1 eq} {"v is 1" info}
-else-if {$v 69 eq} {"v is nice" info}
-else {"man idk" info}
+'x def {y}
+'y def {z}
+'z def {"what are" .{you doing} +}
+x

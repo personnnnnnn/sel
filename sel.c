@@ -46,6 +46,10 @@
 #define NS(name, Self) CAT(CAT(Self, _), name)
 #define M(name) NS(name, Self)
 
+typedef struct Trace Trace;
+#define show_trace(...) do { _show_trace(__VA_ARGS__); exit(1); } while(0)
+void _show_trace(Trace *self);
+
 #define PosFmt "%s:%d:%d"
 #define PosArg(pos) ((pos).file), ((pos).ln+1), ((pos).col+1)
 typedef struct {
@@ -149,7 +153,7 @@ ObjectList pop_frame(void) { return da_pop(&stack); }
 ObjectList *frame(void) { return &da_last(&stack); }
 
 void push(Object *obj) { da_append(frame(), obj); }
-Object *pop(Position source);
+Object *pop(Position source, Trace *trace);
 
 void track(Object *obj) {
     da_append(&all_objects, obj);
@@ -257,7 +261,7 @@ Self *M(new)(const char *data, int count) {
     return self;
 }
 
-void M(disarm)(Self *self, Position source) {
+void M(disarm)(Self *self, Position source, Trace *trace) {
     for (int i = stack.count-1; i >= 0; i--) {
         if (stack.items[i].count == 0) continue;
         void *o = da_last(&stack.items[i]);
@@ -268,24 +272,24 @@ void M(disarm)(Self *self, Position source) {
         }
         nob_log(ERROR, PosFmt": set off trap: %.*s",
             PosArg(source), trap->count, trap->data);
-        exit(1);
+        show_trace(trace);
     }
     nob_log(ERROR, PosFmt": there was no trap to disarm on top of the stack",
         PosArg(source));
-    exit(1);
+    show_trace(trace);
 }
 #undef Self
 
-Object *pop(Position source) {
+Object *pop(Position source, Trace *trace) {
     for (int i = stack.count-1; i >= 0; i--) {
         if (stack.items[i].count == 0) continue;
         Object *o = da_pop(&stack.items[i]);
         unless_instance(Trap, trap, o) return o;
         nob_log(ERROR, PosFmt": set off trap: %.*s", PosArg(source), trap->count, trap->data);
-        exit(1);
+        show_trace(trace);
     }
     nob_log(ERROR, PosFmt": too few items in stack", PosArg(source));
-    exit(1);
+    show_trace(trace);
 }
 
 #define Self Nada
@@ -472,19 +476,19 @@ void M(append)(Self *self, Object *obj) {
     da_append(&self->list, obj);
 }
 
-Object *M(pop)(Self *self, Position source) {
+Object *M(pop)(Self *self, Position source, Trace *trace) {
     if (self->list.count == 0) {
         nob_log(ERROR, PosFmt": tried to pop from empty list", PosArg(source));
-        exit(1);
+        show_trace(trace);
     }
     return da_pop(&self->list);
 }
 
-Object **M(index)(Self *self, int idx, Position source) {
+Object **M(index)(Self *self, int idx, Position source, Trace *trace) {
     if (idx < 0 || idx >= self->list.count) {
         nob_log(ERROR, PosFmt": index %d out of range for list of length %d",
             PosArg(source), idx, self->list.count);
-        exit(1);
+        show_trace(trace);
     }
     return &self->list.items[idx];
 }
@@ -531,11 +535,11 @@ Self *M(new)(Object **items, int count) {
     return self;
 }
 
-Object **M(index)(Self *self, int idx, Position source) {
+Object **M(index)(Self *self, int idx, Position source, Trace *trace) {
     if (idx < 0 || idx >= self->count) {
         nob_log(ERROR, PosFmt": index %d out of range for tuple of length %d",
             PosArg(source), idx, self->count);
-        exit(1);
+        show_trace(trace);
     }
     return &self->items[idx];
 }
@@ -618,7 +622,7 @@ Variable *M(def)(Self *self, Variable var) {
     return NULL;
 }
 
-void M(set)(Self *self, int name_id, Object *value, Position call_site) {
+void M(set)(Self *self, int name_id, Object *value, Position call_site, Trace *trace) {
     Variable *var = M(var)(self, name_id);
     if (var == NULL) {
         M(def)(self, (Variable) { .name_id = name_id, .value = value, .source = call_site });
@@ -627,7 +631,7 @@ void M(set)(Self *self, int name_id, Object *value, Position call_site) {
     if (var->constant) {
         nob_log(ERROR, PosFmt": tried to assign to a constant previously defined at "PosFmt": '%.*s' ",
             PosArg(call_site), PosArg(var->source), SV_Arg(Symbol_get_string(name_id)));
-        exit(1);
+        show_trace(trace);
     }
     var->value = value;
 }
@@ -660,6 +664,12 @@ Self *M(new)(Self *parent, Context *context, Position call_site) {
     self->call_site = call_site;
     self->depth = self->parent == NULL ? 0 : self->parent->depth+1;
     return self;
+}
+
+void _show_trace(Self *self) {
+    if (self == NULL || self->parent == NULL) return;
+    printf("    from "PosFmt"\n", PosArg(self->call_site));
+    _show_trace(self->parent);
 }
 #undef Self
 
@@ -760,7 +770,7 @@ void M(run)(Self *self, Position call_site, Trace *trace) {
     }
     if (trace->depth >= 1000) {
         nob_log(ERROR, PosFmt": recursion limit exceeded", PosArg(call_site));
-        exit(1);
+        show_trace(trace);
     }
     for (int i = 0; i < self->body.count && !trace->context->done; i++) {
         Command_run(&self->body.items[i], trace);
@@ -844,11 +854,11 @@ void M(run)(Self *self, Trace *trace) {
             Variable *var = Context_var(ctx, self->i);
             if (var == NULL) {
                 nob_log(ERROR, PosFmt": undeclared function: '"SV_Fmt"'", PosArg(call_site), SV_Arg(Symbol_get_string(self->i)));
-                exit(1);
+                show_trace(trace);
             }
             unless_instance(Function, f, var->value) {
                 nob_log(ERROR, PosFmt": tried to invoke '"SV_Fmt"', but it's value was not a function", PosArg(call_site), SV_Arg(Symbol_get_string(self->i)));
-                exit(1);
+                show_trace(trace);
             }
             Function_call(f, call_site, trace);
         } break;
@@ -856,12 +866,12 @@ void M(run)(Self *self, Trace *trace) {
             Variable *var = Context_var(ctx, self->i);
             if (var == NULL) {
                 nob_log(ERROR, PosFmt": undeclared variable: '"SV_Fmt"'", PosArg(call_site), SV_Arg(Symbol_get_string(self->i)));
-                exit(1);
+                show_trace(trace);
             }
             push(var->value);
         } break;
         case M(Set): {
-            Context_set(ctx, self->i, pop(call_site), call_site);
+            Context_set(ctx, self->i, pop(call_site, trace), call_site, trace);
         } break;
     }
 }
@@ -931,7 +941,7 @@ int to_hex_digit(char c) {
     return -1;
 }
 
-bool next_command(Position *pos, Command_Body *body) {
+bool next_command(Position *pos, Command_Body *body, Trace *trace) {
     Position_skip_whitespace(pos);
     Position start = *pos;
     if (STRING_CONTAINS(CLOSING_BRACES, *pos->data.data)) return false;
@@ -950,7 +960,7 @@ bool next_command(Position *pos, Command_Body *body) {
         }
         if (symbol.count == 0) {
             nob_log(ERROR, PosFmt": symbol without characters", PosArg(start));
-            exit(1);
+            show_trace(trace);
         }
         da_append(body, ((Command) {
             .kind = Command_Symbol,
@@ -1030,17 +1040,17 @@ business_as_usual:
     if (*pos->data.data == '{') {
         if (body->count == 0) {
             nob_log(ERROR, PosFmt": functions must be preceded by a command", PosArg(*pos));
-            exit(1);
+            show_trace(trace);
         }
         if (da_last(body).kind == Command_Symbol) {
             nob_log(WARNING, PosFmt": trying to pass a function to a symbol; did you forget a 'def'?", PosArg(*pos));
         }
         Position_step(pos);
         Command_Body fn_body = {0};
-        while (next_command(pos, &fn_body));
+        while (next_command(pos, &fn_body, trace));
         if (*pos->data.data != '}') {
             nob_log(ERROR, PosFmt": expected '}' to close matching '{' at "PosFmt, PosArg(*pos), PosArg(start));
-            exit(1);
+            show_trace(trace);
         }
         Position_step(pos);
         da_append(&da_last(body).braces, ((Command_FuncBrace) { .source = start, .body = fn_body }));
@@ -1050,10 +1060,10 @@ business_as_usual:
     if (*pos->data.data == '(') {
         Position_step(pos);
         Command_Body fn_body = {0};
-        while (next_command(pos, &fn_body));
+        while (next_command(pos, &fn_body, trace));
         if (*pos->data.data != ')') {
             nob_log(ERROR, PosFmt": expected ')' to close matching '(' at "PosFmt, PosArg(*pos), PosArg(start));
-            exit(1);
+            show_trace(trace);
         }
         Position_step(pos);
         da_append(body, ((Command) { .kind = Command_Tuple, .body = fn_body, .source = start }));
@@ -1063,10 +1073,10 @@ business_as_usual:
     if (*pos->data.data == '[') {
         Position_step(pos);
         Command_Body fn_body = {0};
-        while (next_command(pos, &fn_body));
+        while (next_command(pos, &fn_body, trace));
         if (*pos->data.data != ']') {
             nob_log(ERROR, PosFmt": expected ']' to close matching '[' at "PosFmt, PosArg(*pos), PosArg(start));
-            exit(1);
+            show_trace(trace);
         }
         Position_step(pos);
         da_append(body, ((Command) { .kind = Command_List, .body = fn_body, .source = start }));
@@ -1079,7 +1089,7 @@ business_as_usual:
         for (;;) {
             if (*pos->data.data == 0 || *pos->data.data == '\n') {
                 nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
-                exit(1);
+                show_trace(trace);
             }
             if (*pos->data.data == '\"') {
                 break;
@@ -1097,7 +1107,7 @@ business_as_usual:
             switch (c) {
                 case 0: case '\n': {
                     nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
-                    exit(1);
+                    show_trace(trace);
                 }
                 case '\\': case '\'': case '"': da_append(&sb, c); break;
                 case '0': da_append(&sb, 0); break;
@@ -1112,13 +1122,13 @@ business_as_usual:
                 case 'x': {
                     if (*pos->data.data == 0 || *pos->data.data == '\n') {
                         nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
-                        exit(1);
+                        show_trace(trace);
                     }
                     char a = *pos->data.data;
                     Position_step(pos);
                     if (*pos->data.data == 0 || *pos->data.data == '\n') {
                         nob_log(ERROR, PosFmt": unclosed string", PosArg(*pos));
-                        exit(1);
+                        show_trace(trace);
                     }
                     char b = *pos->data.data;
                     Position_step(pos);
@@ -1126,13 +1136,13 @@ business_as_usual:
                     int d2 = to_hex_digit(b);
                     if (d1 == -1 || d2 == -2) {
                         nob_log(ERROR, PosFmt": '\\x' expects 2 hex digits", PosArg(escape_start));
-                        exit(1);
+                        show_trace(trace);
                     }
                     da_append(&sb, (d1<<4)|d2);
                 } break;
                 default: {
                     nob_log(ERROR, PosFmt": invalid escape: '\\%c'", PosArg(*pos), c);
-                    exit(1);
+                    show_trace(trace);
                 }
             }
         }
@@ -1142,13 +1152,13 @@ business_as_usual:
     }
 
     nob_log(ERROR, PosFmt": illegal character: '%c'", PosArg(start), *pos->data.data);
-    exit(1);
+    show_trace(trace);
 }
 
 #define SIMPLE_ARITH_FN(name, op_name, int_op, float_op, for_int, for_float) \
 void name(Position call_site, Trace *trace) { \
-    Object *b = pop(call_site); \
-    Object *a = pop(call_site); \
+    Object *b = pop(call_site, trace); \
+    Object *a = pop(call_site, trace); \
     if (is_instance(Int, a)) { \
         if (is_instance(Int, b)) { \
             push(&for_int(int_op(((Int*)a)->value, ((Int*)b)->value))->obj); return; \
@@ -1166,7 +1176,7 @@ void name(Position call_site, Trace *trace) { \
         PosArg(call_site), \
         SV_Arg(a->kind->kind_name), \
         SV_Arg(b->kind->kind_name)); \
-    exit(1); \
+    show_trace(trace); \
 }
 
 #define BINOP(n, o) int CAT(i, n) (int a, int b) { return a o b; } double CAT(d, n) (double a, double b) { return a o b; }
@@ -1188,7 +1198,7 @@ void f_noop(Position call_site, Trace *trace) { }
 void f_string(Position call_site, Trace *trace) {
     static String_Builder sb = {0};
     sb.count = 0;
-    Object *x = pop(call_site);
+    Object *x = pop(call_site, trace);
     obj_repr(x, (Formatting) { .is_literal = false }, &sb);
     String *s = String_new(sb.items, sb.count);
     push(&s->obj);
@@ -1197,82 +1207,82 @@ void f_string(Position call_site, Trace *trace) {
 void f_dump(Position call_site, Trace *trace) {
     static String_Builder sb = {0};
     sb.count = 0;
-    Object *x = pop(call_site);
+    Object *x = pop(call_site, trace);
     obj_repr(x, (Formatting) { .is_literal = true }, &sb);
     printf("%.*s\n", SV_Arg(sb_to_sv(sb)));
 }
 
 void f_print(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     printf("%.*s", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_println(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     printf("%.*s\n", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_printerr(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     fprintf(stderr, "%.*s", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_printerrln(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     fprintf(stderr, "%.*s\n", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_info(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     nob_log(INFO, "%.*s", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_warn(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     nob_log(WARNING, "%.*s", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_error(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, string, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, string, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     nob_log(ERROR, "%.*s", SV_Arg(((String_View) { .count = string->count, .data = string->data })));
 }
 
 void f_set(Position call_site, Trace *trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, trace);
     unless_instance(Symbol, symbol, a) {
         nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
-    Context_set(trace->context, symbol->id, pop(call_site), call_site);
+    Context_set(trace->context, symbol->id, pop(call_site, trace), call_site, trace);
 }
 
 void f_def(Position call_site, Trace *trace) {
-    Object *v = pop(call_site);
-    Object *a = pop(call_site);
+    Object *v = pop(call_site, trace);
+    Object *a = pop(call_site, trace);
     unless_instance(Symbol, symbol, a) {
         nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     Variable *var = Context_def(trace->context, (Variable) {
         .constant = true,
@@ -1285,16 +1295,16 @@ void f_def(Position call_site, Trace *trace) {
             PosArg(call_site),
             SV_Arg(Symbol_get_string(var->name_id)),
             PosArg(var->source));
-        exit(1);
+        show_trace(trace);
     }
 }
 
 void f_let(Position call_site, Trace *trace) {
-    Object *v = pop(call_site);
-    Object *a = pop(call_site);
+    Object *v = pop(call_site, trace);
+    Object *a = pop(call_site, trace);
     unless_instance(Symbol, symbol, a) {
         nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     Context_def(trace->context, (Variable) {
         .constant = false,
@@ -1305,15 +1315,15 @@ void f_let(Position call_site, Trace *trace) {
 }
 
 void f_get(Position call_site, Trace *trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, trace);
     unless_instance(Symbol, symbol, a) {
         nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     Variable *var = Context_var(trace->context, symbol->id);
     if (var == NULL) {
         nob_log(ERROR, PosFmt": undeclared variable: '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     push(var->value);
 }
@@ -1323,39 +1333,39 @@ void f_curr_trace(Position call_site, Trace *trace) {
 }
 
 void f_trace_parent(Position call_site, Trace *call_trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, call_trace);
     unless_instance(Trace, trace, a) {
         nob_log(ERROR, PosFmt": expected 'trace', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     push(trace->parent ? &trace->parent->obj : &Nada_new()->obj);
 }
 
 void f_trace_context(Position call_site, Trace *call_trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, call_trace);
     unless_instance(Trace, trace, a) {
         nob_log(ERROR, PosFmt": expected 'trace', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     push(&trace->context->obj);
 }
 
 void f_context_parent(Position call_site, Trace *call_trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, call_trace);
     unless_instance(Context, ctx, a) {
         nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(call_trace);
     }
     push(ctx->parent ? &ctx->parent->obj : &Nada_new()->obj);
 }
 
 void f_set_context_parent(Position call_site, Trace *call_trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, call_trace);
     unless_instance(Context, ctx, a) {
         nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(call_trace);
     }
-    a = pop(call_site);
+    a = pop(call_site, call_trace);
     unless_instance(Context, parent, a) {
         if_instance(Nada, nada, a) {
             (void) nada;
@@ -1363,7 +1373,7 @@ void f_set_context_parent(Position call_site, Trace *call_trace) {
             return;
         }
         nob_log(ERROR, PosFmt": expected 'context', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(call_trace);
     }
     ctx->parent = parent;
 }
@@ -1371,14 +1381,14 @@ void f_set_context_parent(Position call_site, Trace *call_trace) {
 void f_in_context(Position call_site, Trace *call_trace) {
     Object *a;
     
-    a = pop(call_site); unless_instance(Function, f, a) {
+    a = pop(call_site, call_trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function' for second argument, got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(call_trace);
     }
     
-    a = pop(call_site); unless_instance(Context, ctx, a) {
+    a = pop(call_site, call_trace); unless_instance(Context, ctx, a) {
         nob_log(ERROR, PosFmt": expected 'context' for first argument, got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(call_trace);
     }
 
     Trace *child_trace = Trace_new(call_trace, ctx, call_site);
@@ -1387,13 +1397,13 @@ void f_in_context(Position call_site, Trace *call_trace) {
 
 void f_iter_i(Position call_site, Trace *trace) {
     Object *a;
-    a = pop(call_site); unless_instance(Function, f, a) {
+    a = pop(call_site, trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function' for second argument, got '%.*s'",
             PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     
-    a = pop(call_site);
+    a = pop(call_site, trace);
     if_instance(List, list, a) {
         for (int i = 0; i < list->list.count; i++) {
             push(list->list.items[i]);
@@ -1421,18 +1431,18 @@ void f_iter_i(Position call_site, Trace *trace) {
     
     nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for first argument, got '%.*s'",
         PosArg(call_site), SV_Arg(a->kind->kind_name));
-    exit(1);
+    show_trace(trace);
 }
 
 void f_iter(Position call_site, Trace *trace) {
     Object *a;
-    a = pop(call_site); unless_instance(Function, f, a) {
+    a = pop(call_site, trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function' for second argument, got '%.*s'",
             PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     
-    a = pop(call_site);
+    a = pop(call_site, trace);
     if_instance(List, list, a) {
         for (int i = 0; i < list->list.count; i++) {
             push(list->list.items[i]);
@@ -1457,7 +1467,7 @@ void f_iter(Position call_site, Trace *trace) {
     
     nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for first argument, got '%.*s'",
         PosArg(call_site), SV_Arg(a->kind->kind_name));
-    exit(1);
+    show_trace(trace);
 }
 
 void f_argv(Position call_site, Trace *trace) {
@@ -1468,18 +1478,18 @@ void f_argv(Position call_site, Trace *trace) {
 
 void f_idx(Position call_site, Trace *trace) {
     Object *a;
-    a = pop(call_site); unless_instance(Int, i, a) {
+    a = pop(call_site, trace); unless_instance(Int, i, a) {
         nob_log(ERROR, PosFmt": expected 'int' for second argument, got '%.*s'",
             PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     
-    a = pop(call_site);
+    a = pop(call_site, trace);
     if_instance(List, list, a) {
         if (i->value < 0 || i->value >= list->list.count) {
             nob_log(ERROR, PosFmt": index '%d' outside of range for list of length '%d'",
                 PosArg(call_site), i->value, list->list.count);
-            exit(1);
+            show_trace(trace);
         }
         push(list->list.items[i->value]);
         return;
@@ -1488,7 +1498,7 @@ void f_idx(Position call_site, Trace *trace) {
         if (i->value < 0 || i->value >= tup->count) {
             nob_log(ERROR, PosFmt": index '%d' outside of range for list of length '%d'",
                 PosArg(call_site), i->value, tup->count);
-            exit(1);
+            show_trace(trace);
         }
         push(tup->items[i->value]);
         return;
@@ -1497,7 +1507,7 @@ void f_idx(Position call_site, Trace *trace) {
         if (i->value < 0 || i->value >= str->count) {
             nob_log(ERROR, PosFmt": index '%d' outside of range for list of ngth '%d'",
                 PosArg(call_site), i->value, str->count);
-            exit(1);
+            show_trace(trace);
         }
         push(&String_new(&str->data[i->value], 1)->obj);
         return;
@@ -1505,17 +1515,17 @@ void f_idx(Position call_site, Trace *trace) {
     
     nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for first argument, got '%.*s'",
         PosArg(call_site), SV_Arg(a->kind->kind_name));
-    exit(1);
+    show_trace(trace);
 }
 
 void f_symbol(Position call_site, Trace *trace) {
     f_string(call_site, trace);
-    String *s = (String*) pop(call_site);
+    String *s = (String*) pop(call_site, trace);
     push(&Symbol_new(Symbol_find_or_register((String_View) { .count = s->count, .data = s->data }))->obj);
 }
 
 void f_len(Position call_site, Trace *trace) {
-    Object *a = pop(call_site);
+    Object *a = pop(call_site, trace);
     if_instance(List, list, a) {
         push(&Int_new(list->list.count)->obj);
         return;
@@ -1531,13 +1541,13 @@ void f_len(Position call_site, Trace *trace) {
     
     nob_log(ERROR, PosFmt": expected 'tuple', 'list' or 'string' for first argument, got '%.*s'",
         PosArg(call_site), SV_Arg(a->kind->kind_name));
-    exit(1);
+    show_trace(trace);
 }
 
 void f_exit(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(Int, i, a) {
+    Object *a = pop(call_site, trace); unless_instance(Int, i, a) {
         nob_log(ERROR, PosFmt": expected 'int', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     exit(i->value);
 }
@@ -1545,9 +1555,9 @@ void f_exit(Position call_site, Trace *trace) {
 void f_cmd(Position call_site, Trace *trace) {
     static Cmd cmd = {0};
     cmd.count = 0;
-    Object *a = pop(call_site); unless_instance(Function, f, a) {
+    Object *a = pop(call_site, trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     
     new_frame();
@@ -1558,7 +1568,7 @@ void f_cmd(Position call_site, Trace *trace) {
         Object *a = list.items[i]; unless_instance(String, s, a) {
             nob_log(ERROR, PosFmt": expected only values of type 'string', got '%.*s' at index '%d'",
                 PosArg(call_site), SV_Arg(a->kind->kind_name), i);
-            exit(1);
+            show_trace(trace);
         }
         da_append(&cmd, s->data);
     }
@@ -1568,11 +1578,11 @@ void f_cmd(Position call_site, Trace *trace) {
 }
 
 void f_tern(Position call_site, Trace *trace) {
-    Object *if_false = pop(call_site);
-    Object *if_true = pop(call_site);
-    Object *a = pop(call_site); unless_instance(Bool, b, a) {
+    Object *if_false = pop(call_site, trace);
+    Object *if_true = pop(call_site, trace);
+    Object *a = pop(call_site, trace); unless_instance(Bool, b, a) {
         nob_log(ERROR, PosFmt": expected 'bool', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     push(b->value ? if_true : if_false);
 }
@@ -1582,13 +1592,13 @@ void f_false(Position call_site, Trace *trace) { push(&Bool_new(false)->obj); }
 void f_nada(Position call_site, Trace *trace) { push(&Nada_new()->obj); }
 
 void f_range(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(Function, f, a) {
+    Object *a = pop(call_site, trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function' for second argument, got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
-    a = pop(call_site); unless_instance(Int, n, a) {
+    a = pop(call_site, trace); unless_instance(Int, n, a) {
         nob_log(ERROR, PosFmt": expected 'int' for first argument, got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     for (int i = 0; i < n->value; i++) {
         push(&Int_new(i)->obj);
@@ -1597,34 +1607,34 @@ void f_range(Position call_site, Trace *trace) {
 }
 
 void f_return(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(Trace, final_trace, a) {
+    Object *a = pop(call_site, trace); unless_instance(Trace, final_trace, a) {
         nob_log(ERROR, PosFmt": expected 'trace', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     for (Trace *t = trace; t != NULL; t = t->parent) {
         t->context->done = true;
         if (t == final_trace) return;
     }
     nob_log(ERROR, PosFmt": given trace was not in function stack", PosArg(call_site));
-    exit(1);
+    show_trace(trace);
 }
 
 void f_load(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(String, path, a) {
+    Object *a = pop(call_site, trace); unless_instance(String, path, a) {
         nob_log(ERROR, PosFmt": expected 'string', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     
     const char *file_name = path->data;
     String_Builder sb = {0};
-    if (!read_entire_file(file_name, &sb)) exit(1);
+    if (!read_entire_file(file_name, &sb)) show_trace(trace);
     da_append(&sb, 0);
 
     Command_Body program = {0};
     Position start = { .file = file_name, .data = sb_to_sv(sb) };
     {
         Position position = start;
-        while (next_command(&position, &program));
+        while (next_command(&position, &program, trace));
         assert(!*position.data.data);
     }
     
@@ -1636,9 +1646,9 @@ void f_load(Position call_site, Trace *trace) {
 void f_join(Position call_site, Trace *trace) {
     static String_Builder sb = {0};
     sb.count = 0;
-    Object *a = pop(call_site); unless_instance(Function, f, a) {
+    Object *a = pop(call_site, trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     
     new_frame();
@@ -1650,7 +1660,7 @@ void f_join(Position call_site, Trace *trace) {
         Object *a = list.items[i]; unless_instance(String, s, a) {
             nob_log(ERROR, PosFmt": expected only values of type 'string', got '%.*s' at index '%d'",
                 PosArg(call_site), SV_Arg(a->kind->kind_name), i);
-            exit(1);
+            show_trace(trace);
         }
         da_append_many(&sb, s->data, s->count);
     }
@@ -1660,7 +1670,7 @@ void f_join(Position call_site, Trace *trace) {
 }
 
 void f_eq(Position call_site, Trace *trace) {
-    push(&Bool_new(obj_eq(pop(call_site), pop(call_site)))->obj);
+    push(&Bool_new(obj_eq(pop(call_site, trace), pop(call_site, trace)))->obj);
 }
 
 bool ilt(int a, int b) { return a < b; }
@@ -1677,17 +1687,17 @@ SIMPLE_ARITH_FN(f_gt, ">", igt, flt, Bool_new, Bool_new);
 SIMPLE_ARITH_FN(f_gte, ">=", igte, flt, Bool_new, Bool_new);
 
 void f_var_exists(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(Symbol, s, a) {
+    Object *a = pop(call_site, trace); unless_instance(Symbol, s, a) {
         nob_log(ERROR, PosFmt": expected 'symbol', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     push(&Bool_new(Context_var_local(trace->context, s->id) != NULL)->obj);
 }
 
 void f_repeat(Position call_site, Trace *trace) {
-    Object *a = pop(call_site); unless_instance(Function, f, a) {
+    Object *a = pop(call_site, trace); unless_instance(Function, f, a) {
         nob_log(ERROR, PosFmt": expected 'function', got '%.*s'", PosArg(call_site), SV_Arg(a->kind->kind_name));
-        exit(1);
+        show_trace(trace);
     }
     while (!trace->context->done) {
         Function_call(f, call_site, trace);
@@ -1771,7 +1781,7 @@ int main(int argc, const char **argv) {
     Position start = { .file = file_name, .data = sb_to_sv(sb) };
     {
         Position position = start;
-        while (next_command(&position, &program));
+        while (next_command(&position, &program, NULL));
         assert(!*position.data.data);
     }
     
